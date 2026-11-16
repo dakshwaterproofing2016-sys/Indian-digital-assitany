@@ -1,0 +1,6 @@
+{
+  "name": "Aether",
+  "description": "Cross-device real-time AI assistant and live web search workspace with daily evolving tools and autonomous self-healing recovery.",
+  "requestFramePermissions": ["microphone", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

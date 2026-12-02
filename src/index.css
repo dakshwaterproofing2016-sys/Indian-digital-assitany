@@ -13,6 +13,101 @@
     font-family: var(--font-sans);
     scroll-behavior: smooth;
     -webkit-tap-highlight-color: transparent;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  html.india-large-text {
+    font-size: 18.5px;
+  }
+
+  /* Warm Paper Reading theme */
+  html[data-accent="paper"]:not(.dark) body {
+    background-color: #faf6ee !important;
+  }
+  html[data-accent="paper"]:not(.dark) .bg-white {
+    background-color: #fffdf8 !important;
+  }
+
+  /* Royal Saffron accent theme */
+  html[data-accent="saffron"] ::selection {
+    background-color: rgba(245, 158, 11, 0.3);
+  }
+  html[data-accent="saffron"] .bg-blue-600 {
+    background-color: #d97706 !important;
+  }
+  html[data-accent="saffron"] .hover\:bg-blue-700:hover {
+    background-color: #b45309 !important;
+  }
+  html[data-accent="saffron"] .text-blue-600,
+  html[data-accent="saffron"] .dark\:text-blue-400 {
+    color: #f59e0b !important;
+  }
+  html[data-accent="saffron"] .border-blue-600 {
+    border-color: #f59e0b !important;
+  }
+
+  /* Cosmic Emerald accent theme */
+  html[data-accent="emerald"] ::selection {
+    background-color: rgba(16, 185, 129, 0.3);
+  }
+  html[data-accent="emerald"] .bg-blue-600 {
+    background-color: #059669 !important;
+  }
+  html[data-accent="emerald"] .hover\:bg-blue-700:hover {
+    background-color: #047857 !important;
+  }
+  html[data-accent="emerald"] .text-blue-600,
+  html[data-accent="emerald"] .dark\:text-blue-400 {
+    color: #10b981 !important;
+  }
+  html[data-accent="emerald"] .border-blue-600 {
+    border-color: #10b981 !important;
+  }
+
+  /* Neon Cyber accent theme */
+  html[data-accent="cyber"] ::selection {
+    background-color: rgba(139, 92, 246, 0.35);
+  }
+  html[data-accent="cyber"] .bg-blue-600 {
+    background-color: #7c3aed !important;
+  }
+  html[data-accent="cyber"] .hover\:bg-blue-700:hover {
+    background-color: #6d28d9 !important;
+  }
+  html[data-accent="cyber"] .text-blue-600,
+  html[data-accent="cyber"] .dark\:text-blue-400 {
+    color: #a78bfa !important;
+  }
+  html[data-accent="cyber"] .border-blue-600 {
+    border-color: #8b5cf6 !important;
+  }
+
+  /* Clean Resume/Biodata printing: hide chrome & print only data-print-sheet when present */
+  @media print {
+    body * {
+      visibility: hidden !important;
+    }
+    [data-print-sheet],
+    [data-print-sheet] * {
+      visibility: visible !important;
+    }
+    [data-print-sheet] {
+      position: fixed !important;
+      left: 0 !important;
+      top: 0 !important;
+      width: 100% !important;
+      border: none !important;
+      box-shadow: none !important;
+      background: #ffffff !important;
+      color: #0f172a !important;
+      padding: 24px !important;
+    }
+  }
+
+  body {
+    overscroll-behavior-y: none;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -29,6 +124,44 @@
   font-variant-numeric: tabular-nums;
 }
 
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Smooth GPU-friendly touch & momentum scrolling */
+.smooth-scroll {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  scroll-behavior: smooth;
+}
+
+/* Tactile native-feeling interactive card press */
+.smooth-card {
+  transition:
+    transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    background-color 160ms ease;
+}
+
+.smooth-card:active {
+  transform: scale(0.988);
+}
+
+/* Subtle refined scrollbars on desktop */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.32) transparent;
+}
+
+.dark * {
+  scrollbar-color: rgba(148, 163, 184, 0.22) transparent;
+}
+
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
@@ -37,10 +170,97 @@
   padding-top: env(safe-area-inset-top, 0px);
 }
 
+@keyframes indiaEqPulse {
+  0%, 100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.india-eq-bar {
+  animation: indiaEqPulse 0.9s ease-in-out infinite;
+}
+
+@keyframes indiaFadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.india-msg-enter {
+  animation: indiaFadeSlideIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.india-headline-accent {
+  background: linear-gradient(120deg, #d97706 0%, #2563eb 52%, #059669 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.dark .india-headline-accent {
+  background: linear-gradient(120deg, #fbbf24 0%, #38bdf8 52%, #34d399 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.india-sovereign-hairline {
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.72) 0%, rgba(56, 189, 248, 0.85) 50%, rgba(16, 185, 129, 0.72) 100%);
+}
+
+.india-logo-ring {
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.42), inset 0 0 8px rgba(56, 189, 248, 0.25);
+}
+
+.dark .india-logo-ring {
+  box-shadow: 0 0 22px rgba(56, 189, 248, 0.62), inset 0 0 10px rgba(56, 189, 248, 0.35);
+}
+
+.india-cosmic-card {
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  box-shadow: 0 10px 28px -12px rgba(37, 99, 235, 0.14);
+}
+
+.dark .india-cosmic-card {
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  box-shadow: 0 14px 36px -14px rgba(14, 165, 233, 0.28), inset 0 1px 0 rgba(186, 230, 253, 0.12);
+}
+
+.india-glow-cta {
+  background: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%);
+  box-shadow: 0 4px 18px rgba(37, 99, 235, 0.36);
+}
+
+.india-glow-cta:hover {
+  box-shadow: 0 6px 24px rgba(14, 165, 233, 0.52);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+.india-aurora-mesh {
+  background:
+    radial-gradient(65% 85% at 50% 0%, rgba(56, 189, 248, 0.16) 0%, transparent 65%),
+    radial-gradient(58% 78% at 88% 18%, rgba(37, 99, 235, 0.14) 0%, transparent 65%),
+    radial-gradient(52% 65% at 12% 100%, rgba(14, 165, 233, 0.12) 0%, transparent 72%);
+}
+
+.dark .india-aurora-mesh {
+  background:
+    radial-gradient(70% 90% at 50% 0%, rgba(56, 189, 248, 0.24) 0%, transparent 66%),
+    radial-gradient(58% 78% at 88% 18%, rgba(37, 99, 235, 0.22) 0%, transparent 65%),
+    radial-gradient(52% 65% at 12% 100%, rgba(14, 165, 233, 0.16) 0%, transparent 72%);
 }

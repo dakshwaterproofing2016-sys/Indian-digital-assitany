@@ -1,0 +1,14 @@
+{
+  "id": "rm_397wl8",
+  "name": "Family Room",
+  "createdAt": 1795527005060,
+  "messages": [
+    {
+      "id": "sys_1795527005060",
+      "sender": "INDIA",
+      "role": "system",
+      "text": "Welcome to \"Family Room\"! Kisi bhi message mein @INDIA likhkar group mein AI se jawab le sakte hain.",
+      "ts": 1795527005060
+    }
+  ]
+}

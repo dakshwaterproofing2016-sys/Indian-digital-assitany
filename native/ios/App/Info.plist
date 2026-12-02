@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDisplayName</key>
+    <string>INDIA AI</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>INDIA AI uses the microphone only when activated by you to listen for commands and verify your registered voiceprint on-device.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>INDIA AI uses Apple Speech Recognition for Hindi, English, and Hinglish voice commands.</string>
+    <key>NSFaceIDUsageDescription</key>
+    <string>INDIA AI uses Face ID / Touch ID to authorize sensitive voice actions and lock voice profile changes.</string>
+</dict>
+</plist>

@@ -1,0 +1,336 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isParentUserOwner(userId) {
+      return isSignedIn()
+        && request.auth.uid == userId
+        && exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+    }
+
+    function isValidUserProfile(data, isCreate) {
+      let requiredKeys = ['uid', 'displayName', 'createdAt', 'updatedAt'];
+      let allowedKeys = ['uid', 'displayName', 'email', 'photoURL', 'language', 'savedCity', 'createdAt', 'updatedAt'];
+      return (!isCreate || (data.keys().hasAll(requiredKeys) && data.keys().hasOnly(allowedKeys)))
+        && data.keys().hasOnly(allowedKeys)
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && (!('email' in data) || (data.email is string && data.email.size() <= 254))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && (!('language' in data) || (data.language is string && data.language.size() <= 32))
+        && (!('savedCity' in data) || (data.savedCity is string && data.savedCity.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiMemoryItem(data, isCreate) {
+      let requiredKeys = ['id', 'ownerId', 'fact', 'category', 'pinned', 'createdAt', 'updatedAt'];
+      return (!isCreate || (data.keys().hasAll(requiredKeys) && data.keys().hasOnly(requiredKeys)))
+        && data.keys().hasOnly(requiredKeys)
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.fact is string
+        && data.fact.size() >= 2
+        && data.fact.size() <= 500
+        && data.category is string
+        && data.category.size() >= 1
+        && data.category.size() <= 32
+        && data.category in ['preference', 'goal', 'context', 'identity', 'work']
+        && data.pinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidKnowledgeDoc(data, isCreate) {
+      let requiredKeys = ['id', 'ownerId', 'title', 'mimeType', 'summary', 'extractedText', 'charCount', 'createdAt', 'updatedAt'];
+      return (!isCreate || (data.keys().hasAll(requiredKeys) && data.keys().hasOnly(requiredKeys)))
+        && data.keys().hasOnly(requiredKeys)
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 200
+        && data.mimeType is string
+        && data.mimeType.size() >= 3
+        && data.mimeType.size() <= 120
+        && data.summary is string
+        && data.summary.size() <= 1200
+        && data.extractedText is string
+        && data.extractedText.size() >= 1
+        && data.extractedText.size() <= 120000
+        && data.charCount is number
+        && data.charCount >= 1
+        && data.charCount <= 120000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCallSummary(data, isCreate) {
+      let requiredKeys = ['id', 'ownerId', 'title', 'summary', 'actionItems', 'turnCount', 'createdAt', 'updatedAt'];
+      return (!isCreate || (data.keys().hasAll(requiredKeys) && data.keys().hasOnly(requiredKeys)))
+        && data.keys().hasOnly(requiredKeys)
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 180
+        && data.summary is string
+        && data.summary.size() >= 1
+        && data.summary.size() <= 4000
+        && data.actionItems is list
+        && data.actionItems.size() <= 10
+        && (data.actionItems.size() == 0 || (data.actionItems[0] is string && data.actionItems[0].size() <= 300))
+        && data.turnCount is number
+        && data.turnCount >= 0
+        && data.turnCount <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudVaultSnapshot(data, isCreate) {
+      let requiredKeys = ['id', 'ownerId', 'schemaVersion', 'stores', 'createdAt', 'updatedAt'];
+      return (!isCreate || (data.keys().hasAll(requiredKeys) && data.keys().hasOnly(requiredKeys)))
+        && data.keys().hasOnly(requiredKeys)
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.schemaVersion is number
+        && data.schemaVersion >= 1
+        && data.schemaVersion <= 20
+        && data.stores is map
+        && data.stores.keys().size() <= 30
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublishedMiniApp(data, isCreate) {
+      let requiredKeys = ['id', 'ownerId', 'title', 'tagline', 'category', 'html', 'createdAt', 'updatedAt'];
+      return (!isCreate || (data.keys().hasAll(requiredKeys) && data.keys().hasOnly(requiredKeys)))
+        && data.keys().hasOnly(requiredKeys)
+        && isValidId(data.id)
+        && data.id.size() >= 4
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 100
+        && data.tagline is string
+        && data.tagline.size() <= 240
+        && data.category is string
+        && data.category.size() >= 1
+        && data.category.size() <= 48
+        && data.html is string
+        && data.html.size() >= 10
+        && data.html.size() <= 524288
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 1. User Profile (PII-isolated, owner-only)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), true)
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), false)
+        && existing().uid == request.auth.uid
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['language', 'savedCity', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId && existing().uid == request.auth.uid;
+
+      // 2. Persistent Personal AI Memories
+      match /memories/{memoryId} {
+        allow get: if isValidId(userId) && isValidId(memoryId) && isParentUserOwner(userId);
+        allow list: if isSignedIn() && request.auth.uid == userId && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(memoryId)
+          && request.auth.uid == userId
+          && isValidAiMemoryItem(incoming(), true)
+          && isParentUserOwner(userId)
+          && incoming().id == memoryId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(memoryId)
+          && request.auth.uid == userId
+          && isValidAiMemoryItem(incoming(), false)
+          && isParentUserOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['fact', 'category', 'pinned', 'updatedAt'])
+          );
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(memoryId) && isParentUserOwner(userId) && existing().ownerId == request.auth.uid;
+      }
+
+      // 3. Knowledge Vault Documents
+      match /knowledgeDocs/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && isParentUserOwner(userId);
+        allow list: if isSignedIn() && request.auth.uid == userId && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(docId)
+          && request.auth.uid == userId
+          && isValidKnowledgeDoc(incoming(), true)
+          && isParentUserOwner(userId)
+          && incoming().id == docId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(docId)
+          && request.auth.uid == userId
+          && isValidKnowledgeDoc(incoming(), false)
+          && isParentUserOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'extractedText', 'charCount', 'updatedAt'])
+          );
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(docId) && isParentUserOwner(userId) && existing().ownerId == request.auth.uid;
+      }
+
+      // 4. Voice Call Summaries
+      match /callSummaries/{summaryId} {
+        allow get: if isValidId(userId) && isValidId(summaryId) && isParentUserOwner(userId);
+        allow list: if isSignedIn() && request.auth.uid == userId && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(summaryId)
+          && request.auth.uid == userId
+          && isValidCallSummary(incoming(), true)
+          && isParentUserOwner(userId)
+          && incoming().id == summaryId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(summaryId)
+          && request.auth.uid == userId
+          && isValidCallSummary(incoming(), false)
+          && isParentUserOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'actionItems', 'updatedAt'])
+          );
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(summaryId) && isParentUserOwner(userId) && existing().ownerId == request.auth.uid;
+      }
+
+      // 5. Cloud Vault Snapshots
+      match /vaultSnapshots/{snapshotId} {
+        allow get: if isValidId(userId) && isValidId(snapshotId) && isParentUserOwner(userId);
+        allow list: if isSignedIn() && request.auth.uid == userId && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(snapshotId)
+          && request.auth.uid == userId
+          && isValidCloudVaultSnapshot(incoming(), true)
+          && isParentUserOwner(userId)
+          && incoming().id == snapshotId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(snapshotId)
+          && request.auth.uid == userId
+          && isValidCloudVaultSnapshot(incoming(), false)
+          && isParentUserOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['stores', 'schemaVersion', 'updatedAt'])
+          );
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(snapshotId) && isParentUserOwner(userId) && existing().ownerId == request.auth.uid;
+      }
+    }
+
+    // 6. Shareable Published Mini-Apps (Zero PII, Get by ID, Owner-Only List & Write)
+    match /publishedApps/{appId} {
+      allow get: if isValidId(appId) && appId.size() >= 4;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(appId)
+        && appId.size() >= 4
+        && isValidPublishedMiniApp(incoming(), true)
+        && incoming().id == appId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(appId)
+        && appId.size() >= 4
+        && isValidPublishedMiniApp(incoming(), false)
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'tagline', 'category', 'html', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser() && isValidId(appId) && appId.size() >= 4 && existing().ownerId == request.auth.uid;
+    }
+  }
+}

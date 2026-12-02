@@ -48,13 +48,33 @@ export function getGeminiBetaClient(): GoogleGenAI {
 }
 
 export function extractErrorMessage(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  if (typeof err === 'string') return err;
+  const raw =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'string'
+      ? err
+      : (() => {
+          try {
+            return JSON.stringify(err);
+          } catch {
+            return 'Unknown server error';
+          }
+        })();
   try {
-    return JSON.stringify(err);
+    const parsed = JSON.parse(raw);
+    const nested = parsed?.error?.message || parsed?.message;
+    if (typeof nested === 'string') {
+      try {
+        const inner = JSON.parse(nested);
+        return inner?.error?.message || inner?.message || nested;
+      } catch {
+        return nested;
+      }
+    }
   } catch {
-    return 'Unknown server error';
+    // plain text error
   }
+  return raw;
 }
 
 export function classifyError(err: unknown): {
@@ -79,7 +99,15 @@ export function classifyError(err: unknown): {
       status: 429,
       code: 'RATE_LIMIT',
       recoverable: true,
-      message: 'High demand or rate limit reached. Retrying with resilient backoff.',
+      message: 'High demand or rate limit reached. Retrying automatically.',
+    };
+  }
+  if (lower.includes('503') || lower.includes('unavailable') || lower.includes('high demand')) {
+    return {
+      status: 503,
+      code: 'SERVICE_UNAVAILABLE',
+      recoverable: true,
+      message: 'AI servers are experiencing temporary high demand. Please retry in a moment.',
     };
   }
   if (lower.includes('not_found') || lower.includes('404')) {
@@ -145,30 +173,66 @@ export async function fastGenerateContent(
 
   const tryFastFirst = params.preferFast || isModelCoolingDown(primary);
   const candidates = tryFastFirst
-    ? [{ model: fallback, stripThinking: true }]
+    ? [
+        { model: fallback, isLite: true, isFallback: false },
+        { model: primary, isLite: primary === 'gemini-3.1-flash-lite', isFallback: true },
+        { model: fallback, isLite: true, isFallback: true, stripHeavyTools: true },
+      ]
     : [
-        { model: primary, stripThinking: false },
-        { model: fallback, stripThinking: true },
+        { model: primary, isLite: primary === 'gemini-3.1-flash-lite', isFallback: false },
+        { model: fallback, isLite: fallback === 'gemini-3.1-flash-lite', isFallback: true },
+        { model: fallback, isLite: fallback === 'gemini-3.1-flash-lite', isFallback: true, stripHeavyTools: true },
       ];
 
   let lastErr: unknown;
-  for (const candidate of candidates) {
-    const cfg = { ...baseConfig };
-    if (candidate.stripThinking && 'thinkingConfig' in cfg) {
-      delete cfg.thinkingConfig;
+  for (let idx = 0; idx < candidates.length; idx++) {
+    const candidate = candidates[idx];
+    // Skip duplicate final pass unless the earlier pass actually failed with tools present
+    if (candidate.stripHeavyTools && (!Array.isArray(baseConfig.tools) || baseConfig.tools.length === 0)) {
+      if (idx > 0 && candidate.model === candidates[idx - 1].model) {
+        // Brief pause before one extra lite retry on momentary 503 spike
+        await new Promise((r) => setTimeout(r, 260));
+      }
     }
-    try {
-      return await ai.models.generateContent({
-        model: candidate.model,
-        contents: params.contents,
-        config: cfg,
-      });
-    } catch (err) {
-      lastErr = err;
-      const info = classifyError(err);
-      if (info.code === 'AUTH_OR_KEY_ERROR') throw err;
-      if (info.code === 'RATE_LIMIT' && candidate.model === primary) {
-        markModelRateLimited(primary);
+
+    const cfg: Record<string, any> = { ...baseConfig };
+    if (candidate.stripHeavyTools && cfg.tools) {
+      delete cfg.tools;
+    }
+
+    // CRITICAL RULE: ThinkingLevel.MINIMAL is ONLY supported on gemini-3.1-flash-lite.
+    if (!candidate.isLite && cfg.thinkingConfig?.thinkingLevel === 'MINIMAL') {
+      cfg.thinkingConfig = { ...cfg.thinkingConfig, thinkingLevel: 'LOW' };
+    } else if (candidate.isLite && cfg.thinkingConfig?.thinkingLevel === 'XHIGH') {
+      cfg.thinkingConfig = { ...cfg.thinkingConfig, thinkingLevel: candidate.isFallback ? 'LOW' : 'HIGH' };
+    } else if (candidate.isFallback && (cfg.thinkingConfig?.thinkingLevel === 'HIGH' || cfg.thinkingConfig?.thinkingLevel === 'XHIGH')) {
+      cfg.thinkingConfig = { ...cfg.thinkingConfig, thinkingLevel: candidate.isLite ? 'MINIMAL' : 'LOW' };
+    } else if (candidate.isLite && !cfg.thinkingConfig) {
+      cfg.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+    }
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await ai.models.generateContent({
+          model: candidate.model,
+          contents: params.contents,
+          config: cfg,
+        });
+      } catch (err) {
+        lastErr = err;
+        const info = classifyError(err);
+        if (info.code === 'AUTH_OR_KEY_ERROR' || info.code === 'INVALID_REQUEST_PARAMS') {
+          if (info.code === 'AUTH_OR_KEY_ERROR') throw err;
+          break;
+        }
+        if ((info.code === 'RATE_LIMIT' || info.code === 'SERVICE_UNAVAILABLE') && candidate.model === primary) {
+          markModelRateLimited(primary);
+        }
+        if (attempt === 0 && (info.code === 'SERVICE_UNAVAILABLE' || info.code === 'TRANSIENT_ERROR')) {
+          await new Promise((r) => setTimeout(r, 240));
+          continue;
+        }
+        break;
       }
     }
   }

@@ -15,7 +15,7 @@ interface HealthResponse {
   ok: boolean;
   service: string;
   model: string;
-  geminiConfigured: boolean;
+  aiCoreReady?: boolean;
   timestamp: string;
 }
 
@@ -100,7 +100,7 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-6 pb-28 md:pb-10">
+    <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-6 pb-8 md:pb-10">
       <div className="mx-auto max-w-4xl space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
@@ -139,7 +139,7 @@ export const DiagnosticsView: React.FC<DiagnosticsViewProps> = ({
               <span>AI Core Status</span>
             </div>
             <p className="mt-1.5 text-sm font-semibold text-slate-900 dark:text-white">
-              {health?.geminiConfigured ? 'INDIA AI Core Active' : 'Pending Secret'}
+              {health?.aiCoreReady ? 'INDIA AI Core Active' : 'Pending Secret'}
             </p>
           </div>
 

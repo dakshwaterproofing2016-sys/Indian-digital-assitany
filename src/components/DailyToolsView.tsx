@@ -1,12 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import {
   Calendar,
+  Calculator,
+  Check,
   KeyRound,
   Loader2,
   Lock,
+  Pause,
   Play,
   Plus,
+  RotateCcw,
   ShieldCheck,
+  Sun,
+  Timer,
+  TrainFront,
   Trash2,
   Unlock,
   Wrench,
@@ -14,13 +21,44 @@ import {
 } from 'lucide-react';
 import { DailyFeature } from '../types/aether';
 import { resilientJsonFetch } from '../utils/resilientFetch';
+import type { SuiteAppId } from './GoogleAppsSuiteView';
 
 interface DailyToolsViewProps {
   onRunToolInChat: (title: string, prompt: string) => void;
+  onOpenStudioApp?: (appId: SuiteAppId) => void;
 }
 
 const FOUNDER_TOKEN_KEY = 'india_founder_token_v1';
 const FEATURES_CACHE_KEY = 'aether_daily_features_cache';
+const HABITS_STORAGE_KEY = 'india_daily_habits_v1';
+
+const DEFAULT_HABITS = [
+  { id: 'water', label: 'Drink 8 Glasses Water', done: false },
+  { id: 'walk', label: '30 Min Walk / Exercise', done: false },
+  { id: 'focus', label: '25 Min Deep Focus', done: false },
+  { id: 'read', label: 'Learn / Read 15 Min', done: false },
+];
+
+function playFocusChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(528, ctx.currentTime + 0.45);
+    gain.gain.setValueAtTime(0.18, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.5);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.52);
+  } catch {
+    // ignore Web Audio autoplay restrictions
+  }
+}
 
 function safeReadToken(): string {
   try {
@@ -61,7 +99,10 @@ function safeWriteCache(features: DailyFeature[]): void {
   }
 }
 
-export const DailyToolsView: React.FC<DailyToolsViewProps> = ({ onRunToolInChat }) => {
+export const DailyToolsView: React.FC<DailyToolsViewProps> = ({
+  onRunToolInChat,
+  onOpenStudioApp,
+}) => {
   const [features, setFeatures] = useState<DailyFeature[]>([]);
   const [todayDate, setTodayDate] = useState<string>('');
   const [selectedFeature, setSelectedFeature] = useState<DailyFeature | null>(null);
@@ -70,6 +111,86 @@ export const DailyToolsView: React.FC<DailyToolsViewProps> = ({ onRunToolInChat 
   const [loading, setLoading] = useState(true);
   const [synthesizing, setSynthesizing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Instant Daily Quick Widgets State
+  const [pomoMins, setPomoMins] = useState(25);
+  const [pomoSecondsLeft, setPomoSecondsLeft] = useState(25 * 60);
+  const [pomoRunning, setPomoRunning] = useState(false);
+
+  const [gstBase, setGstBase] = useState('1000');
+  const [gstRate, setGstRate] = useState(18);
+  const [gstInclusive, setGstInclusive] = useState(false);
+
+  const todayHabitsKey = new Date().toISOString().slice(0, 10);
+  const [habits, setHabits] = useState<Array<{ id: string; label: string; done: boolean }>>(() => {
+    try {
+      const raw = localStorage.getItem(HABITS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { date?: string; items?: Array<{ id: string; label: string; done: boolean }> };
+        if (parsed.date === todayHabitsKey && Array.isArray(parsed.items)) return parsed.items;
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_HABITS;
+  });
+
+  useEffect(() => {
+    if (!pomoRunning) return;
+    const timer = window.setInterval(() => {
+      setPomoSecondsLeft((prev) => {
+        if (prev <= 1) {
+          setPomoRunning(false);
+          playFocusChime();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [pomoRunning]);
+
+  useEffect(() => {
+    const onStudioVoiceCmd = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ command?: string; amount?: number }>).detail;
+      if (!detail?.command) return;
+      if (detail.command === 'timer_start') setPomoRunning(true);
+      else if (detail.command === 'timer_pause') setPomoRunning(false);
+      else if (detail.command === 'timer_reset') {
+        setPomoRunning(false);
+        setPomoSecondsLeft(pomoMins * 60);
+      } else if (detail.command === 'gst_set' && typeof detail.amount === 'number' && detail.amount > 0) {
+        setGstBase(String(detail.amount));
+      }
+    };
+    window.addEventListener('india-studio-voice-cmd', onStudioVoiceCmd);
+    return () => window.removeEventListener('india-studio-voice-cmd', onStudioVoiceCmd);
+  }, [pomoMins]);
+
+  const toggleHabit = (id: string) => {
+    setHabits((prev) => {
+      const next = prev.map((h) => (h.id === id ? { ...h, done: !h.done } : h));
+      try {
+        localStorage.setItem(HABITS_STORAGE_KEY, JSON.stringify({ date: todayHabitsKey, items: next }));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const gstNumeric = Math.max(0, Number(gstBase) || 0);
+  const gstComputed = gstInclusive
+    ? {
+        net: gstNumeric / (1 + gstRate / 100),
+        tax: gstNumeric - gstNumeric / (1 + gstRate / 100),
+        total: gstNumeric,
+      }
+    : {
+        net: gstNumeric,
+        tax: (gstNumeric * gstRate) / 100,
+        total: gstNumeric + (gstNumeric * gstRate) / 100,
+      };
 
   const [founderToken, setFounderToken] = useState<string>(() => safeReadToken());
   const [founderConfigured, setFounderConfigured] = useState<boolean>(true);
@@ -303,15 +424,15 @@ export const DailyToolsView: React.FC<DailyToolsViewProps> = ({ onRunToolInChat 
   };
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-6 pb-28 md:pb-10">
-      <div className="mx-auto max-w-5xl space-y-6">
+    <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-5 pb-8 md:pb-10">
+      <div className="mx-auto max-w-5xl space-y-5">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div className="space-y-1.5">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-              Daily Self-Evolving Tools
+            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+              Daily Utilities &amp; Tools
             </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
-              INDIA automatically builds one new working capability every day{todayDate ? ` (${todayDate})` : ''}. Pick any tool below to run it instantly.
+            <p className="text-sm text-slate-600 dark:text-sky-200/75 max-w-2xl">
+              Instant Focus Timer, GST Calculator &amp; Habits + INDIA&apos;s daily evolving capabilities{todayDate ? ` (${todayDate})` : ''}.
             </p>
           </div>
 
@@ -349,15 +470,203 @@ export const DailyToolsView: React.FC<DailyToolsViewProps> = ({ onRunToolInChat 
                   setAuthError(null);
                   setAuthModalOpen(true);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:border-blue-500/60 hover:text-slate-900 dark:hover:text-white min-h-[40px] whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-xl india-cosmic-card bg-white dark:bg-[#081534]/90 px-3 py-2 text-xs font-medium text-slate-600 dark:text-sky-100 hover:border-cyan-400 min-h-[40px] whitespace-nowrap shrink-0"
                 title="Founder-only tool builder access"
               >
-                <Lock className="w-3.5 h-3.5" />
+                <Lock className="w-3.5 h-3.5 text-cyan-400" />
                 <span>Founder Access</span>
               </button>
             )}
           </div>
         </div>
+
+        {onOpenStudioApp && (
+          <section className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <button
+              type="button"
+              onClick={() => onOpenStudioApp('mera_din')}
+              className="india-cosmic-card rounded-2xl bg-white/95 dark:bg-[#071536]/90 p-3.5 text-left hover:border-cyan-400 transition-all flex items-center gap-3"
+            >
+              <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                <Sun className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
+                  Mera Din 60s Brief
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-sky-200/75 truncate">
+                  Weather · Rates · Cricket &amp; Exams
+                </div>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenStudioApp('rail_yatra')}
+              className="india-cosmic-card rounded-2xl bg-white/95 dark:bg-[#071536]/90 p-3.5 text-left hover:border-cyan-400 transition-all flex items-center gap-3"
+            >
+              <div className="w-10 h-10 rounded-xl bg-cyan-600/15 text-cyan-600 dark:text-cyan-400 flex items-center justify-center shrink-0">
+                <TrainFront className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
+                  Rail Yatra &amp; GPS Alarm
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-sky-200/75 truncate">
+                  Train Status · Station Wake-Up
+                </div>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenStudioApp('expiry_vault')}
+              className="india-cosmic-card rounded-2xl bg-white/95 dark:bg-[#071536]/90 p-3.5 text-left hover:border-cyan-400 transition-all flex items-center gap-3"
+            >
+              <div className="w-10 h-10 rounded-xl bg-rose-600/15 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
+                  Expiry &amp; Warranty Vault
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-sky-200/75 truncate">
+                  Insurance · Bills · 7-Day Alerts
+                </div>
+              </div>
+            </button>
+          </section>
+        )}
+
+        {/* Built-in Instant Daily Utility Strip: Pomodoro Timer | Quick GST Calc | Habit Streaks */}
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {/* 1. Pomodoro Focus Timer */}
+          <div className="india-cosmic-card rounded-2xl bg-white/95 dark:bg-[#071536]/90 p-4 flex flex-col justify-between gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                <Timer className="w-4 h-4 text-cyan-400" />
+                <span>Focus Pomodoro</span>
+              </span>
+              <div className="flex gap-1">
+                {[25, 15, 5].map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => {
+                      setPomoRunning(false);
+                      setPomoMins(m);
+                      setPomoSecondsLeft(m * 60);
+                    }}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      pomoMins === m
+                        ? 'india-glow-cta text-white'
+                        : 'bg-slate-100 dark:bg-[#0D1E49] text-slate-600 dark:text-sky-200'
+                    }`}
+                  >
+                    {m}m
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-2xl font-bold tracking-tight text-slate-900 dark:text-cyan-300 tabular-nums">
+                {String(Math.floor(pomoSecondsLeft / 60)).padStart(2, '0')}:
+                {String(pomoSecondsLeft % 60).padStart(2, '0')}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPomoRunning((r) => !r)}
+                  className="h-9 px-3 rounded-full india-glow-cta text-white text-xs font-semibold inline-flex items-center gap-1"
+                >
+                  {pomoRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                  <span>{pomoRunning ? 'Pause' : 'Start'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPomoRunning(false);
+                    setPomoSecondsLeft(pomoMins * 60);
+                  }}
+                  className="w-9 h-9 rounded-full bg-slate-100 dark:bg-[#0D1E49] flex items-center justify-center text-slate-600 dark:text-sky-200"
+                  aria-label="Reset timer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* 2. Quick GST / Percentage Calculator */}
+          <div className="india-cosmic-card rounded-2xl bg-white/95 dark:bg-[#071536]/90 p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                <Calculator className="w-4 h-4 text-emerald-400" />
+                <span>Quick GST Calc</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setGstInclusive((v) => !v)}
+                className="rounded-full bg-slate-100 dark:bg-[#0D1E49] px-2.5 py-0.5 text-[10px] font-semibold text-cyan-500"
+              >
+                {gstInclusive ? 'Inclusive' : '+ Exclusive'}
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                value={gstBase}
+                onChange={(e) => setGstBase(e.target.value)}
+                className="flex-1 h-9 px-2.5 rounded-xl border border-sky-400/25 bg-slate-50 dark:bg-[#040E27] text-xs font-semibold tabular-nums"
+              />
+              <div className="flex gap-1">
+                {[5, 12, 18, 28].map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setGstRate(r)}
+                    className={`rounded-lg px-2 py-1 text-[10px] font-bold tabular-nums ${
+                      gstRate === r
+                        ? 'india-glow-cta text-white'
+                        : 'bg-slate-100 dark:bg-[#0D1E49] text-slate-600 dark:text-sky-200'
+                    }`}
+                  >
+                    {r}%
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-sky-200/80 tabular-nums">
+              <span>GST: ₹{gstComputed.tax.toFixed(2)}</span>
+              <span className="font-bold text-emerald-400">Total: ₹{gstComputed.total.toFixed(2)}</span>
+            </div>
+          </div>
+
+          {/* 3. Today's Habit Checklist */}
+          <div className="india-cosmic-card rounded-2xl bg-white/95 dark:bg-[#071536]/90 p-4 space-y-2">
+            <div className="flex items-center justify-between text-xs font-bold text-slate-900 dark:text-white">
+              <span>Today&apos;s Habits</span>
+              <span className="text-cyan-400 tabular-nums">
+                {habits.filter((h) => h.done).length}/{habits.length}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {habits.map((h) => (
+                <button
+                  key={h.id}
+                  type="button"
+                  onClick={() => toggleHabit(h.id)}
+                  className={`flex items-center gap-1.5 rounded-xl px-2 py-1.5 text-[11px] font-medium text-left transition-colors ${
+                    h.done
+                      ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
+                      : 'bg-slate-100 dark:bg-[#0D1E49] text-slate-700 dark:text-sky-100'
+                  }`}
+                >
+                  <Check className={`w-3 h-3 shrink-0 ${h.done ? 'opacity-100' : 'opacity-30'}`} />
+                  <span className="truncate">{h.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
 
         {/* Founder-only Feature Builder */}
         {isFounder && (
@@ -376,7 +685,7 @@ export const DailyToolsView: React.FC<DailyToolsViewProps> = ({ onRunToolInChat 
                 type="text"
                 value={customGoal}
                 onChange={(e) => setCustomGoal(e.target.value)}
-                placeholder="Describe a new feature to add right now (e.g. GST & Profit Calculator)..."
+                placeholder="Describe a new feature to add right now (e.g. Pomodoro & Study Timer)..."
                 className="flex-1 h-11 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
               <button

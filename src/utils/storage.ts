@@ -8,10 +8,18 @@ const KEYS = {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
-  reasoningDepth: 'balanced',
+  reasoningDepth: 'instant',
   webSearchDefault: true,
   language: 'mirror',
   voice: 'Kore',
+  dialectTone: 'dost',
+  culturalVibe: 'apna_yaar',
+  bandwidthMode: 'auto',
+  lockInDevice: false,
+  savedCity: '',
+  spaceWallpaper: true,
+  spaceTheme: 'cosmic_space',
+  spaceSpeed: 'calm',
 };
 
 export function createEmptyThread(mode: ChatThread['mode'] = 'chat'): ChatThread {
@@ -45,8 +53,16 @@ export function safeReadThreads(onAutoRepair?: (entry: SelfHealLogEntry) => void
       .map((t) => ({
         id: t.id,
         title: typeof t.title === 'string' ? t.title : 'Untitled Conversation',
-        mode: ['chat', 'search', 'research', 'maps'].includes(t.mode) ? t.mode : 'chat',
-        messages: t.messages.filter((m: any) => m && typeof m.id === 'string' && typeof m.content === 'string'),
+        mode: ['chat', 'photo', 'video', 'doer', 'search', 'research', 'maps'].includes(t.mode)
+          ? t.mode
+          : 'chat',
+        messages: t.messages.filter(
+          (m: any) =>
+            m &&
+            typeof m.id === 'string' &&
+            typeof m.content === 'string' &&
+            !(m.role === 'assistant' && m.content.trim() === '' && !m.error && !m.generatedMedia)
+        ),
         updatedAt: typeof t.updatedAt === 'number' ? t.updatedAt : Date.now(),
       }));
     return sanitized;
@@ -69,6 +85,13 @@ export function safeWriteThreads(threads: ChatThread[], onAutoRepair?: (entry: S
     ...t,
     messages: t.messages.map((m) => ({
       ...m,
+      generatedMedia:
+        m.generatedMedia?.kind === 'video'
+          ? {
+              ...m.generatedMedia,
+              video: { ...m.generatedMedia.video, autoExportVideo: false },
+            }
+          : m.generatedMedia,
       // Keep base64 image payloads compact in storage to avoid QuotaExceededError
       attachments: m.attachments?.map((a) => ({
         ...a,
@@ -82,7 +105,30 @@ export function safeWriteThreads(threads: ChatThread[], onAutoRepair?: (entry: S
     localStorage.setItem(KEYS.THREADS, JSON.stringify(trimmed));
   } catch {
     try {
-      localStorage.setItem(KEYS.THREADS, JSON.stringify(trimmed.slice(0, 10)));
+      const compact = trimmed.slice(0, 10).map((t) => ({
+        ...t,
+        messages: t.messages.map((m) => ({
+          ...m,
+          generatedMedia: m.generatedMedia
+            ? m.generatedMedia.kind === 'photo'
+              ? {
+                  ...m.generatedMedia,
+                  photo: { ...m.generatedMedia.photo, realPhotoDataUrl: null, photoCandidates: undefined },
+                }
+              : {
+                  ...m.generatedMedia,
+                  video: {
+                    ...m.generatedMedia.video,
+                    scenes: m.generatedMedia.video.scenes.map((sc) => ({
+                      ...sc,
+                      photoDataUrl: null,
+                    })),
+                  },
+                }
+            : undefined,
+        })),
+      }));
+      localStorage.setItem(KEYS.THREADS, JSON.stringify(compact));
       onAutoRepair?.({
         id: `heal-${Date.now()}`,
         timestamp: Date.now(),
@@ -106,6 +152,11 @@ export function safeReadSettings(): AppSettings {
       ...DEFAULT_SETTINGS,
       ...parsed,
       theme: parsed?.theme === 'light' ? 'light' : 'dark',
+      spaceWallpaper: parsed?.spaceWallpaper !== false,
+      spaceTheme: ['cosmic_space', 'solar_system', 'monsoon_night', 'diwali_sky'].includes(parsed?.spaceTheme)
+        ? parsed.spaceTheme
+        : 'cosmic_space',
+      spaceSpeed: parsed?.spaceSpeed === 'warp' ? 'warp' : 'calm',
     };
   } catch {
     safeRemoveItem(KEYS.SETTINGS);

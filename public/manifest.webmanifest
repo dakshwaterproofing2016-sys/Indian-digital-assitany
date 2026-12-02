@@ -1,0 +1,98 @@
+{
+  "id": "/",
+  "name": "INDIA AI — Digital Indian Assistance",
+  "short_name": "INDIA",
+  "description": "Bharat ka apna AI Super-App: Live Voice AI, Pro India Mode, Dukaan Khatabook, Smart Reminders aur 45+ daily tools.",
+  "lang": "en-IN",
+  "dir": "ltr",
+  "theme_color": "#0B0F17",
+  "background_color": "#0B0F17",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "launch_handler": {
+    "client_mode": "focus-existing"
+  },
+  "orientation": "any",
+  "prefer_related_applications": false,
+  "related_applications": [],
+  "categories": ["productivity", "utilities"],
+  "start_url": "/",
+  "scope": "/",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/og-india-promo.jpg",
+      "sizes": "1376x768",
+      "type": "image/jpeg",
+      "form_factor": "wide",
+      "label": "INDIA AI Super-App Desktop & Tablet Workspace"
+    },
+    {
+      "src": "/screenshot-mobile.jpg",
+      "sizes": "720x1280",
+      "type": "image/jpeg",
+      "form_factor": "narrow",
+      "label": "INDIA AI Mobile Voice Assistant & Apps Hub"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "New AI Chat",
+      "short_name": "Chat",
+      "url": "/?open=chat",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" }]
+    },
+    {
+      "name": "Voice Call",
+      "short_name": "Voice",
+      "url": "/?open=voice",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" }]
+    },
+    {
+      "name": "Dukaan Khatabook",
+      "short_name": "Khatabook",
+      "url": "/?open=khatabook",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" }]
+    },
+    {
+      "name": "Smart Reminders",
+      "short_name": "Reminders",
+      "url": "/?open=reminders",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" }]
+    }
+  ],
+  "share_target": {
+    "action": "/",
+    "method": "GET",
+    "params": {
+      "title": "shared_title",
+      "text": "shared_text",
+      "url": "shared_url"
+    }
+  }
+}

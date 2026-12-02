@@ -10,48 +10,35 @@ export default defineConfig(({ command }) => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
-        useCredentials: true,
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
-        manifest: {
-          id: '/',
-          name: 'INDIA — Intelligent Network Digital Indian Assistance',
-          short_name: 'INDIA',
-          description: 'Intelligent Network Digital Indian Assistance — cross-device real-time AI, live web search, INDIA Apps suite, and all-language mirroring.',
-          theme_color: '#0B0F17',
-          background_color: '#0B0F17',
-          display: 'standalone',
-          orientation: 'any',
-          prefer_related_applications: false,
-          start_url: '/',
-          scope: '/',
-          icons: [
-            {
-              src: '/pwa-192x192.png',
-              sizes: '192x192',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/pwa-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/pwa-maskable-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'maskable',
-            },
-          ],
-        },
+        registerType: 'prompt',
+        includeAssets: [
+          'favicon.ico',
+          'icon.svg',
+          'offline.html',
+          'manifest.webmanifest',
+          'apple-touch-icon.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-192x192.png',
+          'pwa-maskable-512x512.png',
+        ],
+        manifest: false,
         workbox: {
+          importScripts: ['/reminders-sw-addon.js'],
+          maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           skipWaiting: true,
           clientsClaim: true,
+          navigationPreload: false,
           navigateFallback: command === 'build' ? 'index.html' : null,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,jpg,jpeg,webp,svg,woff,woff2,webmanifest}'],
+          globIgnores: [
+            '**/assets/aistudio/**',
+            '**/og-india-promo.jpg',
+            '**/screenshot-mobile.jpg',
+            '**/india_reels_poster*',
+            '**/india_promo_banner*',
+          ],
           navigateFallbackDenylist: [/^\/api\//, /^\/__/, /^\/_ah\//],
           runtimeCaching: [
             {
@@ -85,17 +72,49 @@ export default defineConfig(({ command }) => {
           ],
         },
         devOptions: {
-          enabled: true,
-          type: 'classic',
+          enabled: false,
+          type: 'module',
         },
       }),
     ],
-    resolve: {
-      alias: {
-        '@': path.resolve(__dirname, '.'),
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('firebase')) return 'vendor-firebase';
+            if (id.includes('three')) return 'vendor-three';
+            if (id.includes('leaflet')) return 'vendor-leaflet';
+            if (id.includes('react-markdown') || id.includes('remark-') || id.includes('rehype-') || id.includes('katex')) {
+              return 'vendor-markdown';
+            }
+            if (id.includes('lucide-react')) return 'vendor-icons';
+            if (id.includes('react-dom') || id.includes('/react/')) return 'vendor-react';
+            return 'vendor-misc';
+          },
+        },
       },
     },
+    resolve: {
+      alias: {
+        '@': path.resolve(import.meta.dirname, '.'),
+      },
+      dedupe: ['react', 'react-dom'],
+    },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'lucide-react',
+        'three',
+      ],
+    },
     server: {
+      host: '0.0.0.0',
+      allowedHosts: true,
       hmr: process.env.DISABLE_HMR !== 'true',
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },

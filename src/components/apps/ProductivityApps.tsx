@@ -506,7 +506,7 @@ export const SheetsApp: React.FC<SheetsAppProps> = ({ language, onError }) => {
           type="text"
           value={sheetsPrompt}
           onChange={(e) => setSheetsPrompt(e.target.value)}
-          placeholder="Generate any spreadsheet with INDIA (e.g. Monthly expenses, GST invoice, study timetable)..."
+          placeholder="Generate any spreadsheet with INDIA (e.g. Study timetable, weekly habit tracker, crop calendar)..."
           className="flex-1 h-10 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
         />
         <button

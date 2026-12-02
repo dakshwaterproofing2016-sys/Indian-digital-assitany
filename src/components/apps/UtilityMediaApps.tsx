@@ -5,6 +5,7 @@ import {
   Check,
   Compass,
   Copy,
+  Download,
   ExternalLink,
   Globe,
   Layers,
@@ -16,10 +17,13 @@ import {
   Navigation,
   Newspaper,
   Play,
+  Pill,
   Radio,
   RefreshCw,
   Search,
+  ShoppingBag,
   Sparkles,
+  Sprout,
   Upload,
   Volume2,
   X,
@@ -27,14 +31,17 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {
+  DialectTone,
   LanguagePreference,
   MapSource,
   VoicePreset,
   WebSource,
 } from '../../types/aether';
 import { resilientJsonFetch } from '../../utils/resilientFetch';
+import { tryOfflineTranslate } from '../../utils/offlineEngine';
 import { MarkdownRenderer } from '../MarkdownRenderer';
 import { InteractiveMapCanvas, MapLayerType } from './InteractiveMapCanvas';
+import { isPermissionAllowed } from '../../utils/permissionsStore';
 
 const ALL_LANGUAGES = [
   'English',
@@ -103,6 +110,20 @@ export const TranslateApp: React.FC<TranslateAppProps> = ({ voice, onError }) =>
     if (!text) return;
     setTranslating(true);
     onError(null);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const offline = tryOfflineTranslate(text, targetLang);
+      if (offline) {
+        setTranslateResult({
+          detectedLanguage: 'Offline Phrasebook',
+          translatedText: offline.answer,
+        });
+        setTranslating(false);
+        return;
+      }
+      onError('Offline mode: basic everyday phrases (hello, thank you, water, how much, help, market, food) work locally. Full sentences sync when online.');
+      setTranslating(false);
+      return;
+    }
     try {
       const data = await resilientJsonFetch<{
         detectedLanguage: string;
@@ -126,7 +147,15 @@ export const TranslateApp: React.FC<TranslateAppProps> = ({ voice, onError }) =>
         ...prev.slice(0, 4),
       ]);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Translation failed.');
+      const offline = tryOfflineTranslate(text, targetLang);
+      if (offline) {
+        setTranslateResult({
+          detectedLanguage: 'Offline Phrasebook',
+          translatedText: offline.answer,
+        });
+      } else {
+        onError(err instanceof Error ? err.message : 'Translation failed.');
+      }
     } finally {
       setTranslating(false);
     }
@@ -137,10 +166,36 @@ export const TranslateApp: React.FC<TranslateAppProps> = ({ voice, onError }) =>
     await runTranslate();
   };
 
+  useEffect(() => {
+    const onVoiceCmd = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ command?: string; text?: string }>).detail;
+      if (!detail) return;
+      if (detail.command === 'translate_text' && detail.text) {
+        setTranslateInput(detail.text);
+        void runTranslate(detail.text);
+      } else if (detail.command === 'translate_swap') {
+        if (sourceLang !== 'Auto-Detect') {
+          const prev = sourceLang;
+          setSourceLang(targetLang);
+          setTargetLang(prev);
+        }
+      } else if (detail.command === 'translate_speak') {
+        void handleSpeakTranslation();
+      }
+    };
+    window.addEventListener('india-studio-voice-cmd', onVoiceCmd);
+    return () => window.removeEventListener('india-studio-voice-cmd', onVoiceCmd);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourceLang, targetLang, translateResult]);
+
   const handleToggleMic = async () => {
     if (isRecording) {
       mediaRecorderRef.current?.stop();
       setIsRecording(false);
+      return;
+    }
+    if (!isPermissionAllowed('microphone')) {
+      onError('Microphone permission Profile me band hai. Profile -> App Permissions me jakar ON karein.');
       return;
     }
     try {
@@ -469,6 +524,14 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
     mapSources: MapSource[];
     center?: { latitude: number; longitude: number; label: string } | null;
   } | null>(null);
+  const [routeData, setRouteData] = useState<{
+    distanceKm: number;
+    durationMin: number;
+    coordinates: Array<[number, number]>;
+    steps: Array<{ instruction: string; distanceMeters: number; durationSeconds: number }>;
+    destinationLabel: string;
+  } | null>(null);
+  const [speakingRoute, setSpeakingRoute] = useState(false);
   const [mapCenter, setMapCenter] = useState(DEFAULT_MAP_CENTER);
   const [mapZoom, setMapZoom] = useState(14);
   const [mapLayer, setMapLayer] = useState<MapLayerType>('street');
@@ -493,8 +556,37 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
   const [manualCityQuery, setManualCityQuery] = useState('');
   const [pinLoading, setPinLoading] = useState(false);
 
+  // Turn-by-Turn Voice Navigation + Offline Area Cache
+  const [navActive, setNavActive] = useState(false);
+  const [navStepIdx, setNavStepIdx] = useState(0);
+  const [offlineAreas, setOfflineAreas] = useState<
+    Array<{
+      id: string;
+      label: string;
+      latitude: number;
+      longitude: number;
+      savedAt: number;
+      routeSnapshot?: {
+        distanceKm: number;
+        durationMin: number;
+        coordinates: Array<[number, number]>;
+        steps: Array<{ instruction: string; distanceMeters: number; durationSeconds: number }>;
+        destinationLabel: string;
+      } | null;
+    }>
+  >(() => {
+    try {
+      const raw = localStorage.getItem('india_offline_maps_areas_v1');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [offlineSavedFlash, setOfflineSavedFlash] = useState(false);
+
   const watchIdRef = useRef<number | null>(null);
   const lastGeocodedRef = useRef<string>('');
+  const mountedRef = useRef(true);
 
   const fetchAddressForCoords = async (latitude: number, longitude: number) => {
     const key = `${latitude.toFixed(3)},${longitude.toFixed(3)}`;
@@ -506,6 +598,7 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ latitude, longitude }),
       });
+      if (!mountedRef.current) return;
       if (res.address) {
         setGpsLocation((prev) => (prev ? { ...prev, address: res.address } : prev));
         setMapCenter((prev) =>
@@ -522,6 +615,7 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
     source: 'gps' | 'wifi',
     centerMap = false
   ) => {
+    if (!mountedRef.current) return;
     const { latitude, longitude, accuracy, speed } = pos.coords;
     setGpsLocation((prev) => ({
       latitude,
@@ -547,6 +641,10 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
 
   const tryBrowserPosition = (options: PositionOptions): Promise<GeolocationPosition> =>
     new Promise((resolve, reject) => {
+      if (!isPermissionAllowed('location')) {
+        reject({ code: 1, message: 'Location permission Profile me band hai.' });
+        return;
+      }
       if (!navigator.geolocation) {
         reject({ code: 0, message: 'Geolocation API not supported' });
         return;
@@ -558,6 +656,7 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
     reasonMsg: string | null,
     centerMap: boolean
   ): Promise<{ latitude: number; longitude: number } | null> => {
+    if (!mountedRef.current) return null;
     try {
       const savedRaw = localStorage.getItem('india_saved_gps_v1');
       if (savedRaw) {
@@ -567,6 +666,7 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
           label: string;
         };
         if (typeof saved.latitude === 'number' && typeof saved.longitude === 'number') {
+          if (!mountedRef.current) return null;
           setGpsLocation({
             latitude: saved.latitude,
             longitude: saved.longitude,
@@ -598,6 +698,7 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
         longitude?: number;
         label?: string;
       }>('/api/apps/ip-location');
+      if (!mountedRef.current) return null;
       if (net.available && typeof net.latitude === 'number' && typeof net.longitude === 'number') {
         setGpsLocation({
           latitude: net.latitude,
@@ -622,8 +723,10 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
       // ignore
     }
 
-    setGpsStatus('denied');
-    setGpsNote(reasonMsg || 'Device GPS unavailable. Tap Set City / PIN below.');
+    if (mountedRef.current) {
+      setGpsStatus('denied');
+      setGpsNote(reasonMsg || 'Device GPS unavailable. Tap Set City / PIN below.');
+    }
     return null;
   };
 
@@ -631,7 +734,9 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
     centerMap = false,
     userInitiated = false
   ): Promise<{ latitude: number; longitude: number } | null> => {
-    setGpsStatus((s) => (s === 'locked' ? 'locked' : 'locating'));
+    if (mountedRef.current) {
+      setGpsStatus((s) => (s === 'locked' ? 'locked' : 'locating'));
+    }
 
     // Tier 1: High-accuracy GNSS / GPS
     try {
@@ -671,7 +776,7 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
         : 'Hardware GPS timed out — switched to network location. You can also Set City / PIN.';
 
       const fallbackCoords = await applyNetworkOrSavedFallback(reason, centerMap);
-      if (userInitiated && !fallbackCoords) {
+      if (mountedRef.current && userInitiated && !fallbackCoords) {
         onError(reason);
       }
       return fallbackCoords;
@@ -680,8 +785,10 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
 
   // Auto-acquire GPS location when Maps opens
   useEffect(() => {
+    mountedRef.current = true;
     void getCurrentCoords(true, false);
     return () => {
+      mountedRef.current = false;
       if (watchIdRef.current !== null && navigator.geolocation) {
         navigator.geolocation.clearWatch(watchIdRef.current);
       }
@@ -695,6 +802,13 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
         navigator.geolocation.clearWatch(watchIdRef.current);
         watchIdRef.current = null;
       }
+      return;
+    }
+    if (!isPermissionAllowed('location')) {
+      const msg = 'Location permission Profile me band hai. Live GPS ke liye Profile -> App Permissions me Location ON karein.';
+      setGpsNote(msg);
+      onError(msg);
+      setLiveTracking(false);
       return;
     }
     if (!navigator.geolocation) {
@@ -783,7 +897,9 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
     const rawQ = (queryOverride ?? mapsQuery).trim();
     if (!rawQ) return;
     setMapsQuery(rawQ);
+    if (forceDirections) setMapsMode('directions');
     setMapsLoading(true);
+    setRouteData(null);
     onError(null);
     try {
       const location = gpsLocation
@@ -800,17 +916,44 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
             } to "${rawQ}".`
           : rawQ;
 
-      const res = await resilientJsonFetch<{
-        answer: string;
-        mapSources: MapSource[];
-        center?: { latitude: number; longitude: number; label: string } | null;
-      }>('/api/apps/maps', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: effectiveQuery, location, language }),
-      });
+      const [res, osrmRes] = await Promise.all([
+        resilientJsonFetch<{
+          answer: string;
+          mapSources: MapSource[];
+          center?: { latitude: number; longitude: number; label: string } | null;
+        }>('/api/apps/maps', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: effectiveQuery, location, language }),
+        }),
+        useDirections && location
+          ? resilientJsonFetch<{
+              destination?: { latitude: number; longitude: number; label: string };
+              distanceKm?: number;
+              durationMin?: number;
+              coordinates?: Array<[number, number]>;
+              steps?: Array<{ instruction: string; distanceMeters: number; durationSeconds: number }>;
+            }>('/api/apps/route', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ from: location, toQuery: rawQ }),
+            }).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
       setMapsResult(res);
-      if (res.center) {
+      if (osrmRes && Array.isArray(osrmRes.coordinates) && osrmRes.coordinates.length >= 2) {
+        setRouteData({
+          distanceKm: osrmRes.distanceKm || 0,
+          durationMin: osrmRes.durationMin || 1,
+          coordinates: osrmRes.coordinates,
+          steps: osrmRes.steps || [],
+          destinationLabel: osrmRes.destination?.label || rawQ,
+        });
+        if (osrmRes.destination) {
+          setMapCenter(osrmRes.destination);
+        }
+      } else if (res.center) {
         setMapCenter(res.center);
         setMapZoom(14);
       } else if (location) {
@@ -822,6 +965,90 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
     } finally {
       setMapsLoading(false);
     }
+  };
+
+  useEffect(() => {
+    const onVoiceCmd = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ command?: string; text?: string }>).detail;
+      if (!detail) return;
+      if (detail.command === 'maps_route' && detail.text) {
+        void runMapsSearch(detail.text, true);
+      } else if (detail.command === 'maps_search' && detail.text) {
+        void runMapsSearch(detail.text, false);
+      }
+    };
+    window.addEventListener('india-studio-voice-cmd', onVoiceCmd);
+    return () => window.removeEventListener('india-studio-voice-cmd', onVoiceCmd);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gpsLocation, mapsMode]);
+
+  const speakInstructionText = (text: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = language === 'hi' ? 'hi-IN' : 'en-IN';
+      u.onend = () => setSpeakingRoute(false);
+      u.onerror = () => setSpeakingRoute(false);
+      setSpeakingRoute(true);
+      window.speechSynthesis.speak(u);
+    } catch {
+      setSpeakingRoute(false);
+    }
+  };
+
+  const handleSpeakRoute = () => {
+    if (!routeData || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (speakingRoute) {
+      window.speechSynthesis.cancel();
+      setSpeakingRoute(false);
+      return;
+    }
+    const topSteps = routeData.steps
+      .slice(0, 5)
+      .map((s, i) => `Step ${i + 1}: ${s.instruction}`)
+      .join('. ');
+    const script = `Route to ${routeData.destinationLabel}. Distance ${routeData.distanceKm} kilometers, estimated time ${routeData.durationMin} minutes. ${topSteps}`;
+    speakInstructionText(script);
+  };
+
+  const handleStartTurnByTurnNav = () => {
+    if (!routeData || routeData.steps.length === 0) return;
+    setNavActive(true);
+    setNavStepIdx(0);
+    setLiveTracking(true);
+    const first = routeData.steps[0];
+    const distNote = first.distanceMeters >= 1000 ? `${(first.distanceMeters / 1000).toFixed(1)} km` : `${first.distanceMeters} meter`;
+    speakInstructionText(`Navigation shuru. ${distNote} baad: ${first.instruction}`);
+  };
+
+  const handleAdvanceNavStep = (delta: number) => {
+    if (!routeData || routeData.steps.length === 0) return;
+    const nextIdx = Math.max(0, Math.min(routeData.steps.length - 1, navStepIdx + delta));
+    setNavStepIdx(nextIdx);
+    const st = routeData.steps[nextIdx];
+    const distNote = st.distanceMeters >= 1000 ? `${(st.distanceMeters / 1000).toFixed(1)} km` : `${st.distanceMeters} meter`;
+    speakInstructionText(`${distNote} aage: ${st.instruction}`);
+  };
+
+  const handleSaveOfflineArea = () => {
+    const entry = {
+      id: `area_${Date.now().toString(36)}`,
+      label: routeData?.destinationLabel || mapCenter.label || 'Saved Area',
+      latitude: mapCenter.latitude,
+      longitude: mapCenter.longitude,
+      savedAt: Date.now(),
+      routeSnapshot: routeData,
+    };
+    const next = [entry, ...offlineAreas.filter((a) => a.label !== entry.label)].slice(0, 8);
+    setOfflineAreas(next);
+    try {
+      localStorage.setItem('india_offline_maps_areas_v1', JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    setOfflineSavedFlash(true);
+    window.setTimeout(() => setOfflineSavedFlash(false), 1800);
   };
 
   const handleMapsSearch = async (e: React.FormEvent) => {
@@ -932,6 +1159,15 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
             </button>
             <button
               type="button"
+              onClick={handleSaveOfflineArea}
+              className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
+              title="Save map pin & route for offline access"
+            >
+              {offlineSavedFlash ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Download className="w-3.5 h-3.5 text-sky-500" />}
+              <span>{offlineSavedFlash ? 'Saved Offline' : 'Save Offline'}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => void handleCopyGps()}
               className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
             >
@@ -1038,6 +1274,7 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
             'Restaurants near me',
             'Hospitals near me',
             'Petrol pumps near me',
+            'EV Charging near me',
             'ATMs near me',
             'Metro stations near me',
             'Pharmacies near me',
@@ -1052,6 +1289,28 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
             </button>
           ))}
         </div>
+
+        {offlineAreas.length > 0 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pt-1 border-t border-slate-100 dark:border-slate-800">
+            <span className="text-[11px] font-medium text-slate-500 shrink-0">Offline Saved:</span>
+            {offlineAreas.map((area) => (
+              <button
+                key={area.id}
+                type="button"
+                onClick={() => {
+                  setMapCenter({ latitude: area.latitude, longitude: area.longitude, label: area.label });
+                  setMapZoom(14);
+                  if (area.routeSnapshot) {
+                    setRouteData(area.routeSnapshot);
+                  }
+                }}
+                className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0 hover:bg-emerald-500/15"
+              >
+                {area.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Split Map View + Place Results */}
@@ -1124,6 +1383,7 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
                     }
                   : null
               }
+              routePath={routeData?.coordinates}
               zoom={mapZoom}
               layer={mapLayer}
               onZoomChange={setMapZoom}
@@ -1150,12 +1410,122 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
               <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
               <span>Finding places & GPS routes...</span>
             </div>
-          ) : mapsResult ? (
+          ) : mapsResult || routeData ? (
             <>
-              {mapsResult.mapSources.length > 0 && (
+              {routeData && (
+                <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/35 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                        OpenStreetMap Turn-by-Turn Route
+                      </div>
+                      <div className="text-sm font-bold text-slate-900 dark:text-white tabular-nums">
+                        {routeData.distanceKm} km · {routeData.durationMin} min
+                        {typeof gpsLocation?.speed === 'number' && gpsLocation.speed > 0
+                          ? ` · ${gpsLocation.speed} km/h`
+                          : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={navActive ? () => setNavActive(false) : handleStartTurnByTurnNav}
+                        className="h-9 px-3 rounded-lg bg-blue-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        <Navigation className="w-3.5 h-3.5" />
+                        <span>{navActive ? 'Exit Nav' : 'Bolne Wala Nav'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSpeakRoute}
+                        className="h-9 px-3 rounded-lg bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>{speakingRoute ? 'Stop' : 'Speak All'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {navActive && routeData.steps[navStepIdx] && (
+                    <div className="rounded-xl bg-slate-900 text-white p-3 space-y-2 border border-sky-500/40">
+                      <div className="flex items-center justify-between text-[11px] font-mono text-cyan-300">
+                        <span>
+                          STEP {navStepIdx + 1} / {routeData.steps.length}
+                        </span>
+                        <span>
+                          {routeData.steps[navStepIdx].distanceMeters >= 1000
+                            ? `${(routeData.steps[navStepIdx].distanceMeters / 1000).toFixed(1)} km`
+                            : `${routeData.steps[navStepIdx].distanceMeters} m`}
+                        </span>
+                      </div>
+                      <div className="text-sm font-bold leading-snug">
+                        {routeData.steps[navStepIdx].instruction}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleAdvanceNavStep(-1)}
+                          disabled={navStepIdx === 0}
+                          className="px-2.5 py-1 rounded-lg bg-slate-800 text-xs disabled:opacity-40"
+                        >
+                          Prev
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            speakInstructionText(routeData.steps[navStepIdx].instruction)
+                          }
+                          className="px-3 py-1 rounded-lg bg-emerald-600 text-xs font-semibold"
+                        >
+                          Repeat Voice
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAdvanceNavStep(1)}
+                          disabled={navStepIdx >= routeData.steps.length - 1}
+                          className="px-3 py-1 rounded-lg bg-blue-600 text-xs font-semibold ml-auto disabled:opacity-40"
+                        >
+                          Next Turn →
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {routeData.steps.length > 0 && (
+                    <ol className="space-y-1.5 max-h-44 overflow-y-auto pr-1 text-xs">
+                      {routeData.steps.slice(0, 10).map((st, idx) => (
+                        <li
+                          key={`${st.instruction}-${idx}`}
+                          onClick={() => {
+                            setNavActive(true);
+                            setNavStepIdx(idx);
+                            speakInstructionText(st.instruction);
+                          }}
+                          className={`cursor-pointer flex items-start justify-between gap-2 rounded-lg px-2.5 py-1.5 ${
+                            navActive && navStepIdx === idx
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-white/80 dark:bg-slate-900/70'
+                          }`}
+                        >
+                          <span className={navActive && navStepIdx === idx ? 'text-white font-semibold' : 'text-slate-800 dark:text-slate-100'}>
+                            {idx + 1}. {st.instruction}
+                          </span>
+                          <span className={`text-[11px] tabular-nums shrink-0 ${navActive && navStepIdx === idx ? 'text-emerald-100' : 'text-slate-500'}`}>
+                            {st.distanceMeters >= 1000
+                              ? `${(st.distanceMeters / 1000).toFixed(1)} km`
+                              : `${st.distanceMeters} m`}
+                          </span>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </div>
+              )}
+
+              {mapsResult?.mapSources && mapsResult.mapSources.length > 0 && (
                 <div className="space-y-2">
                   <h3 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                    Verified Map Links
+                    OpenStreetMap Pin Links
                   </h3>
                   <div className="flex flex-col gap-2">
                     {mapsResult.mapSources.map((mp, idx) => (
@@ -1176,7 +1546,7 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
                   </div>
                 </div>
               )}
-              <MarkdownRenderer content={mapsResult.answer} />
+              {mapsResult?.answer && <MarkdownRenderer content={mapsResult.answer} />}
             </>
           ) : (
             <div className="py-10 text-center space-y-2">
@@ -1196,37 +1566,151 @@ export const MapsApp: React.FC<MapsAppProps> = ({ language, onError }) => {
 };
 
 /* -------------------------------------------------------------------------- */
-/* 3. INDIA LENS                                                              */
+/* 3. INDIA LENS — MULTIMODAL INDIAN VISUAL RECOGNITION                       */
 /* -------------------------------------------------------------------------- */
 
 interface LensAppProps {
   language: LanguagePreference;
+  dialectTone?: DialectTone;
   voice: VoicePreset;
   onError: (msg: string | null) => void;
 }
 
 const LENS_MODES = [
-  { id: 'all', label: 'All Scan', prompt: 'Identify objects, extract visible text, and explain what is in this photo.' },
-  { id: 'text', label: 'Scan Text (OCR)', prompt: 'Extract all text visible in this image cleanly line by line.' },
-  { id: 'translate', label: 'Translate Photo', prompt: 'Detect and translate all text in this image into English and Hindi.' },
-  { id: 'homework', label: 'Solve Math / Homework', prompt: 'Solve the math equation or homework question in this image step by step.' },
+  {
+    id: 'auto',
+    label: 'Auto Smart Scan',
+    prompt: 'Identify what is in this Indian photo (product, medicine, crop, or document), give full details, ingredients/specs, and useful solution.',
+  },
+  {
+    id: 'crop',
+    label: 'Khet & Fasal Doctor',
+    prompt: 'Identify this Indian crop/plant, check leaf/stem for disease, pest, or deficiency, and suggest exact organic + chemical spray dosage and care steps.',
+  },
+  {
+    id: 'medicine',
+    label: 'Dawai & Salt Scan',
+    prompt: 'Read this Indian medicine strip/bottle: give brand name, active salt/composition, primary uses, side effects, and generic salt note.',
+  },
+  {
+    id: 'product',
+    label: 'Product & Quality Check',
+    prompt: 'Identify this Indian retail product, brand, net weight, ingredients/FSSAI info, quality check, and key pros/cons.',
+  },
+  {
+    id: 'homework',
+    label: 'Student Solver',
+    prompt: 'Solve the math, science, NCERT, or exam question in this image step by step.',
+  },
+  {
+    id: 'text',
+    label: 'Scan Text (OCR)',
+    prompt: 'Extract all text visible in this image cleanly line by line.',
+  },
+  {
+    id: 'translate',
+    label: 'Translate Photo',
+    prompt: 'Detect and translate all text in this image into Hinglish, Hindi, and English.',
+  },
 ];
 
-export const LensApp: React.FC<LensAppProps> = ({ language, voice, onError }) => {
+export const LensApp: React.FC<LensAppProps> = ({
+  language,
+  dialectTone = 'dost',
+  voice,
+  onError,
+}) => {
   const [lensImage, setLensImage] = useState<{
     base64: string;
     mimeType: string;
     preview: string;
   } | null>(null);
-  const [lensMode, setLensMode] = useState('all');
+  const [lensMode, setLensMode] = useState('auto');
   const [lensPrompt, setLensPrompt] = useState('');
   const [lensLoading, setLensLoading] = useState(false);
   const [lensOutput, setLensOutput] = useState('');
+  const [lensSources, setLensSources] = useState<WebSource[]>([]);
   const [copied, setCopied] = useState(false);
+  const [liveCamOpen, setLiveCamOpen] = useState(false);
+  const [camError, setCamError] = useState<string | null>(null);
+
   const lensInputRef = useRef<HTMLInputElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const camStreamRef = useRef<MediaStream | null>(null);
+
+  const stopLiveCamera = () => {
+    if (camStreamRef.current) {
+      camStreamRef.current.getTracks().forEach((t) => t.stop());
+      camStreamRef.current = null;
+    }
+    setLiveCamOpen(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (camStreamRef.current) {
+        camStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, []);
+
+  const startLiveCamera = async () => {
+    setCamError(null);
+    if (!isPermissionAllowed('camera')) {
+      setCamError('Camera permission Profile me band hai. Profile -> App Permissions me Camera ON karein.');
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      lensInputRef.current?.click();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      });
+      camStreamRef.current = stream;
+      setLiveCamOpen(true);
+      requestAnimationFrame(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          void videoRef.current.play().catch(() => {});
+        }
+      });
+    } catch (err) {
+      setCamError(
+        err instanceof Error
+          ? `Camera unavailable (${err.message}). Using Photo Upload instead.`
+          : 'Camera unavailable. Use Upload Photo.'
+      );
+      lensInputRef.current?.click();
+    }
+  };
+
+  const handleCaptureSnapshot = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    const comma = dataUrl.indexOf(',');
+    setLensImage({
+      base64: comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl,
+      mimeType: 'image/jpeg',
+      preview: dataUrl,
+    });
+    setLensOutput('');
+    setLensSources([]);
+    stopLiveCamera();
+  };
 
   const handleFile = (file?: File) => {
     if (!file) return;
+    stopLiveCamera();
     const reader = new FileReader();
     reader.onload = () => {
       const res = String(reader.result || '');
@@ -1237,32 +1721,37 @@ export const LensApp: React.FC<LensAppProps> = ({ language, voice, onError }) =>
         preview: res,
       });
       setLensOutput('');
+      setLensSources([]);
     };
     reader.readAsDataURL(file);
   };
 
-  const handleRunLens = async (e?: React.FormEvent, modePromptOverride?: string) => {
+  const handleRunLens = async (e?: React.FormEvent, modeOverride?: string) => {
     e?.preventDefault();
     if (!lensImage) return;
+    const activeModeId = modeOverride || lensMode;
     setLensLoading(true);
     onError(null);
-    const activePreset = LENS_MODES.find((m) => m.id === lensMode)?.prompt || LENS_MODES[0].prompt;
-    const finalPrompt = lensPrompt.trim() || modePromptOverride || activePreset;
+    const activePreset = LENS_MODES.find((m) => m.id === activeModeId)?.prompt || LENS_MODES[0].prompt;
+    const finalPrompt = lensPrompt.trim() || activePreset;
     try {
-      const res = await resilientJsonFetch<{ output: string }>('/api/apps/generate', {
+      const res = await resilientJsonFetch<{ output: string; webSources?: WebSource[] }>('/api/apps/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           appType: 'lens',
+          lensCategory: activeModeId,
           prompt: finalPrompt,
           imageBase64: lensImage.base64,
           imageMimeType: lensImage.mimeType,
           language,
+          dialectTone,
         }),
       });
       setLensOutput(res.output);
+      setLensSources(Array.isArray(res.webSources) ? res.webSources : []);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Lens analysis failed.');
+      onError(err instanceof Error ? err.message : 'Lens visual recognition failed.');
     } finally {
       setLensLoading(false);
     }
@@ -1274,7 +1763,7 @@ export const LensApp: React.FC<LensAppProps> = ({ language, voice, onError }) =>
       const res = await resilientJsonFetch<{ audioBase64: string; mimeType: string }>('/api/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: lensOutput, voiceName: voice }),
+        body: JSON.stringify({ text: lensOutput, voiceName: voice, language, dialectTone }),
       });
       const audio = new Audio(`data:${res.mimeType || 'audio/wav'};base64,${res.audioBase64}`);
       await audio.play();
@@ -1299,16 +1788,16 @@ export const LensApp: React.FC<LensAppProps> = ({ language, voice, onError }) =>
 
       {/* Lens Mode Bar */}
       <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70 dark:bg-slate-950/60">
-        <div className="flex items-center gap-1.5 overflow-x-auto">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
           {LENS_MODES.map((m) => (
             <button
               key={m.id}
               type="button"
               onClick={() => {
                 setLensMode(m.id);
-                if (lensImage) void handleRunLens(undefined, m.prompt);
+                if (lensImage) void handleRunLens(undefined, m.id);
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                 lensMode === m.id
                   ? 'bg-indigo-600 text-white'
                   : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
@@ -1319,15 +1808,31 @@ export const LensApp: React.FC<LensAppProps> = ({ language, voice, onError }) =>
           ))}
         </div>
 
-        <button
-          type="button"
-          onClick={() => lensInputRef.current?.click()}
-          className="h-9 px-3.5 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700 inline-flex items-center gap-1.5 whitespace-nowrap"
-        >
-          <Camera className="w-3.5 h-3.5" />
-          <span>{lensImage ? 'New Photo' : 'Camera / Upload'}</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => (liveCamOpen ? stopLiveCamera() : void startLiveCamera())}
+            className="h-9 px-3 rounded-lg border border-indigo-600/40 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Camera className="w-3.5 h-3.5" />
+            <span>{liveCamOpen ? 'Close Cam' : 'Live Camera'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => lensInputRef.current?.click()}
+            className="h-9 px-3.5 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700 inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>{lensImage ? 'Change Photo' : 'Upload Photo'}</span>
+          </button>
+        </div>
       </div>
+
+      {camError && (
+        <div className="px-4 py-2 text-xs bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 border-b border-amber-200 dark:border-amber-900/50">
+          {camError}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
         {/* Visual Viewfinder */}
@@ -1337,16 +1842,45 @@ export const LensApp: React.FC<LensAppProps> = ({ language, voice, onError }) =>
             e.preventDefault();
             handleFile(e.dataTransfer.files?.[0]);
           }}
-          className="p-5 bg-slate-950 flex flex-col items-center justify-center min-h-[340px]"
+          className="p-5 bg-slate-950 flex flex-col items-center justify-center min-h-[360px]"
         >
-          {lensImage ? (
+          {liveCamOpen ? (
+            <div className="w-full max-w-md flex flex-col items-center gap-3">
+              <div className="relative w-full rounded-xl overflow-hidden border border-slate-700 bg-black">
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className="w-full max-h-[320px] object-cover"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCaptureSnapshot}
+                  className="h-10 px-5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 inline-flex items-center gap-1.5"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>Capture Photo</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={stopLiveCamera}
+                  className="h-10 px-4 rounded-xl border border-slate-700 text-xs text-slate-300 hover:bg-slate-900"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : lensImage ? (
             <div className="relative w-full max-w-md flex flex-col items-center gap-3">
               <div className="relative w-full rounded-xl overflow-hidden border border-slate-700">
                 <img
                   src={lensImage.preview}
                   alt="Lens viewfinder preview"
                   referrerPolicy="no-referrer"
-                  className="w-full max-h-[320px] object-contain bg-black"
+                  className="w-full max-h-[300px] object-contain bg-black"
                 />
               </div>
               <form onSubmit={handleRunLens} className="w-full flex gap-2">
@@ -1354,7 +1888,7 @@ export const LensApp: React.FC<LensAppProps> = ({ language, voice, onError }) =>
                   type="text"
                   value={lensPrompt}
                   onChange={(e) => setLensPrompt(e.target.value)}
-                  placeholder="Optional custom question about this photo..."
+                  placeholder="Optional: ask ingredients, dosage, crop spray, or summary..."
                   className="flex-1 h-10 px-3 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder:text-slate-400"
                 />
                 <button
@@ -1368,29 +1902,67 @@ export const LensApp: React.FC<LensAppProps> = ({ language, voice, onError }) =>
               </form>
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => lensInputRef.current?.click()}
-              className="w-full max-w-sm rounded-2xl border border-dashed border-slate-700 p-8 text-center space-y-3 hover:border-indigo-500 transition-colors"
-            >
-              <div className="w-12 h-12 rounded-2xl bg-indigo-500/15 text-indigo-400 flex items-center justify-center mx-auto">
-                <Upload className="w-6 h-6" />
+            <div className="w-full max-w-md space-y-4">
+              <button
+                type="button"
+                onClick={() => lensInputRef.current?.click()}
+                className="w-full rounded-2xl border border-dashed border-slate-700 p-7 text-center space-y-3 hover:border-indigo-500 transition-colors"
+              >
+                <div className="w-12 h-12 rounded-2xl bg-indigo-500/15 text-indigo-400 flex items-center justify-center mx-auto">
+                  <Camera className="w-6 h-6" />
+                </div>
+                <div className="text-sm font-semibold text-white">
+                  Snap or Upload Indian Product, Medicine or Crop Photo
+                </div>
+                <p className="text-xs text-slate-400">
+                  Instant active salt &amp; medicine guide, fasal/leaf disease treatment, product ingredients, or study solutions
+                </p>
+              </button>
+
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLensMode('crop');
+                    lensInputRef.current?.click();
+                  }}
+                  className="rounded-xl border border-slate-800 bg-slate-900/90 p-2.5 text-xs text-slate-300 hover:border-emerald-500 flex flex-col items-center gap-1"
+                >
+                  <Sprout className="w-4 h-4 text-emerald-400" />
+                  <span>Crop / Fasal</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLensMode('medicine');
+                    lensInputRef.current?.click();
+                  }}
+                  className="rounded-xl border border-slate-800 bg-slate-900/90 p-2.5 text-xs text-slate-300 hover:border-rose-500 flex flex-col items-center gap-1"
+                >
+                  <Pill className="w-4 h-4 text-rose-400" />
+                  <span>Dawai / Med</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLensMode('product');
+                    lensInputRef.current?.click();
+                  }}
+                  className="rounded-xl border border-slate-800 bg-slate-900/90 p-2.5 text-xs text-slate-300 hover:border-amber-500 flex flex-col items-center gap-1"
+                >
+                  <ShoppingBag className="w-4 h-4 text-amber-400" />
+                  <span>Product Scan</span>
+                </button>
               </div>
-              <div className="text-sm font-semibold text-white">
-                Tap to Open Camera or Drop Photo
-              </div>
-              <p className="text-xs text-slate-400">
-                Scan documents, translate signboards, or solve homework equations
-              </p>
-            </button>
+            </div>
           )}
         </div>
 
         {/* Lens Output Pane */}
-        <div className="p-5 space-y-3 min-h-[340px]">
+        <div className="p-5 space-y-3 min-h-[360px] max-h-[540px] overflow-y-auto">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-              Visual Scan Result
+              Indian Visual Recognition Result
             </h3>
             {lensOutput && (
               <div className="flex items-center gap-1.5">
@@ -1421,14 +1993,34 @@ export const LensApp: React.FC<LensAppProps> = ({ language, voice, onError }) =>
           {lensLoading ? (
             <div className="flex items-center gap-2 text-sm text-slate-500 py-10 justify-center">
               <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
-              <span>Scanning image with INDIA Lens...</span>
+              <span>Recognizing item, checking Indian details &amp; solutions...</span>
             </div>
           ) : lensOutput ? (
-            <MarkdownRenderer content={lensOutput} />
+            <div className="space-y-4">
+              {lensSources.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {lensSources.slice(0, 4).map((s, idx) => (
+                    <a
+                      key={idx}
+                      href={s.uri}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1 text-[11px] text-blue-600 dark:text-blue-400 hover:border-blue-500 max-w-[210px]"
+                    >
+                      <Globe className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{s.title}</span>
+                    </a>
+                  ))}
+                </div>
+              )}
+              <MarkdownRenderer content={lensOutput} />
+            </div>
           ) : (
-            <p className="text-xs text-slate-400 py-10 text-center">
-              Upload or capture a photo on the left, then pick a scan mode or click Scan.
-            </p>
+            <div className="py-10 text-center space-y-2">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Choose <strong>Crop / Fasal</strong>, <strong>Dawai / Med</strong>, <strong>Product Scan</strong>, or <strong>Student Solver</strong> — then take or upload a clear photo to get instant Indian details &amp; solutions.
+              </p>
+            </div>
           )}
         </div>
       </div>

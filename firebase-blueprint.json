@@ -1,0 +1,335 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user's private profile and cloud sync metadata.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User's preferred display name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified user email address (PII, owner-only access).",
+          "maxLength": 254
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Profile avatar URL.",
+          "maxLength": 500
+        },
+        "language": {
+          "type": "string",
+          "description": "Preferred conversation language or dialect.",
+          "maxLength": 32
+        },
+        "savedCity": {
+          "type": "string",
+          "description": "User's saved city for local assistance.",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "AiMemoryItem": {
+      "title": "AiMemoryItem",
+      "description": "A persistent personal memory fact recalled across user conversations.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique memory ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fact": {
+          "type": "string",
+          "description": "Concise remembered personal preference, goal, or fact.",
+          "minLength": 2,
+          "maxLength": 500
+        },
+        "category": {
+          "type": "string",
+          "enum": ["preference", "goal", "context", "identity", "work"],
+          "description": "Memory classification category.",
+          "maxLength": 32
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether this memory is pinned for priority recall."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last modification."
+        }
+      },
+      "required": ["id", "ownerId", "fact", "category", "pinned", "createdAt", "updatedAt"]
+    },
+    "KnowledgeDoc": {
+      "title": "KnowledgeDoc",
+      "description": "Extracted text and summary from a user-uploaded document in the Knowledge Vault.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Document filename or title.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "Source MIME type (e.g. application/pdf, text/plain).",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "summary": {
+          "type": "string",
+          "description": "AI-generated 2-line summary of the document.",
+          "maxLength": 1200
+        },
+        "extractedText": {
+          "type": "string",
+          "description": "Cleaned plain-text content for RAG keyword chunking.",
+          "minLength": 1,
+          "maxLength": 120000
+        },
+        "charCount": {
+          "type": "number",
+          "description": "Character length of the extracted text."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when uploaded."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated."
+        }
+      },
+      "required": ["id", "ownerId", "title", "mimeType", "summary", "extractedText", "charCount", "createdAt", "updatedAt"]
+    },
+    "CallSummary": {
+      "title": "CallSummary",
+      "description": "Structured summary and action items saved from a live Voice Call.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique summary ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Concise call topic title.",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "summary": {
+          "type": "string",
+          "description": "Structured voice conversation summary.",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "actionItems": {
+          "type": "array",
+          "description": "Up to 10 extracted follow-up action items."
+        },
+        "turnCount": {
+          "type": "number",
+          "description": "Number of dialogue turns included in the summary."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["id", "ownerId", "title", "summary", "actionItems", "turnCount", "createdAt", "updatedAt"]
+    },
+    "CloudVaultSnapshot": {
+      "title": "CloudVaultSnapshot",
+      "description": "Structured multi-device backup map for user preferences, notes, tasks, and threads.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Snapshot identifier (e.g. primary).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "schemaVersion": {
+          "type": "number",
+          "description": "Backup schema integer version."
+        },
+        "stores": {
+          "type": "object",
+          "description": "Structured map of non-sensitive local store entries keyed by store name."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when snapshot was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when snapshot was last synced."
+        }
+      },
+      "required": ["id", "ownerId", "schemaVersion", "stores", "createdAt", "updatedAt"]
+    },
+    "PublishedMiniApp": {
+      "title": "PublishedMiniApp",
+      "description": "Shareable single-file HTML mini-app without any PII fields.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Short shareable app ID.",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Publisher Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Mini-app display title.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "tagline": {
+          "type": "string",
+          "description": "Concise mini-app description.",
+          "maxLength": 240
+        },
+        "category": {
+          "type": "string",
+          "description": "App category label.",
+          "maxLength": 48
+        },
+        "html": {
+          "type": "string",
+          "description": "Sandboxed standalone HTML document (max 512 KB).",
+          "minLength": 10,
+          "maxLength": 524288
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when published."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": ["id", "ownerId", "title", "tagline", "category", "html", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only private user profile document."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/AiMemoryItem" },
+      "description": "Persistent personal AI memories owned by the user."
+    },
+    "/users/{userId}/knowledgeDocs/{docId}": {
+      "schema": { "$ref": "#/entities/KnowledgeDoc" },
+      "description": "Uploaded document text extracts for Knowledge Vault RAG."
+    },
+    "/users/{userId}/callSummaries/{summaryId}": {
+      "schema": { "$ref": "#/entities/CallSummary" },
+      "description": "Saved Voice Call summaries and action items."
+    },
+    "/users/{userId}/vaultSnapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/CloudVaultSnapshot" },
+      "description": "Multi-device cloud sync snapshots for user state."
+    },
+    "/publishedApps/{appId}": {
+      "schema": { "$ref": "#/entities/PublishedMiniApp" },
+      "description": "Shareable standalone mini-apps readable by ID without PII."
+    }
+  }
+}
